@@ -148,22 +148,32 @@ private struct YarnNavigation: View {
     }
 
     private var bottomBar: some View {
-        HStack(spacing: 8) {
+        let tabs = HStack(spacing: 4) {
             ForEach(YarnTab.allCases, id: \.self) { tab in
-                tabButton(tab).frame(maxWidth: .infinity)
+                tabButton(tab, floating: true)
             }
         }
-        .frame(maxWidth: 460)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
+        .padding(5)
+        .frame(maxWidth: 294)
+
+        return Group {
+            if #available(iOS 26, *) {
+                tabs.glassEffect(.regular, in: Capsule())
+            } else {
+                tabs
+                    .background(.regularMaterial, in: Capsule())
+                    .overlay { Capsule().strokeBorder(.white.opacity(0.75), lineWidth: 1) }
+                    .shadow(color: ink.opacity(0.12), radius: 9, y: 3)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 6)
         .frame(maxWidth: .infinity)
-        .background(.regularMaterial)
-        .overlay(alignment: .top) { Divider() }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Navigation")
     }
 
-    private func tabButton(_ tab: YarnTab) -> some View {
+    private func tabButton(_ tab: YarnTab, floating: Bool = false) -> some View {
         let selected = selectedTab == tab
         let isCamera = tab == .camera
         return Button {
@@ -178,7 +188,7 @@ private struct YarnNavigation: View {
                         if isCamera {
                             Capsule().fill(sky)
                             Capsule().strokeBorder(cobalt, lineWidth: selected ? 2 : 0)
-                        } else if selected {
+                        } else if selected && !floating {
                             Capsule().fill(cobalt.opacity(0.10))
                         }
                     }
@@ -189,7 +199,12 @@ private struct YarnNavigation: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
             }
-            .frame(minWidth: 70, minHeight: 60)
+            .frame(minWidth: floating ? 44 : 70, maxWidth: floating ? .infinity : nil, minHeight: 60)
+            .background {
+                if floating && selected {
+                    Capsule().fill(cobalt.opacity(0.10))
+                }
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
