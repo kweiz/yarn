@@ -348,7 +348,7 @@ private struct CoasterProjectView: View {
             .accessibilitySortPriority(1)
             .padding(.horizontal, 20)
             .padding(.top, 8)
-            .frame(maxWidth: .infinity, alignment: .trailing)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             NavigationLink {
