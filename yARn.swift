@@ -9,6 +9,7 @@ private let cream = Color("Sand")
 private let ink = Color(red: 0.12549, green: 0.12549, blue: 0.12549)
 private let sky = Color("SkyBlue")
 private let coral = Color(red: 0.84, green: 0.29, blue: 0.21)
+private let logoCoral = Color(red: 254.0 / 255, green: 123.0 / 255, blue: 92.0 / 255)
 private let pageContentWidth: CGFloat = 600
 private let patternURL = URL(string: "https://stitchnpattern.com/patterns/round-coasters.html#half-double-crochet-version")!
 
@@ -327,26 +328,27 @@ private struct CoasterProjectView: View {
                         .scaledToFit()
                         .frame(maxWidth: .infinity)
                         .accessibilityLabel("Four round crochet coasters in cream, sage, and blue")
-
-                    VStack(spacing: 0) {
-                        if ARWorldTrackingConfiguration.isSupported {
-                            NavigationLink {
-                                PreviewView(startsInAR: true)
-                            } label: {
-                                Label("Preview on Table in AR", systemImage: "arkit")
+                        .overlay(alignment: .bottomLeading) {
+                            if ARWorldTrackingConfiguration.isSupported {
+                                NavigationLink {
+                                    PreviewView(startsInAR: true)
+                                } label: {
+                                    Label("Preview on Table in AR", systemImage: "arkit")
+                                        .foregroundStyle(ink)
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .buttonBorderShape(.capsule)
+                                .controlSize(.large)
+                                .tint(logoCoral)
+                                .padding(.horizontal, horizontalInset)
+                                .padding(.bottom, 16)
                             }
-                            .buttonStyle(.bordered)
-                            .buttonBorderShape(.capsule)
-                            .controlSize(.large)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.top, 16)
                         }
 
-                        details
-                            .padding(.top, 26)
-                            .padding(.bottom, 20)
-                    }
-                    .padding(.horizontal, horizontalInset)
+                    details
+                        .padding(.horizontal, horizontalInset)
+                        .padding(.top, 26)
+                        .padding(.bottom, 20)
                 }
                 .frame(maxWidth: .infinity)
             }
