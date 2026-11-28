@@ -309,38 +309,145 @@ struct PatternView: View {
 }
 
 private struct CoasterProjectView: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.setYarnNavigationHidden) private var setNavigationHidden
+
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
-                Text("About 10 cm across in six rounds of half double crochet.").font(.title3)
-                GroupBox("Pattern setup") {
+        ZStack(alignment: .top) {
+            ScrollView {
+                VStack(spacing: 0) {
+                    Image("CoasterProjectPhoto")
+                        .resizable()
+                        .scaledToFit()
+                        .frame(maxWidth: .infinity)
+                        .accessibilityLabel("Four round crochet coasters in cream, sage, and blue")
+
+                    details
+                        .padding(.horizontal, 20)
+                        .padding(.top, 26)
+                        .padding(.bottom, 20)
+                }
+                .frame(maxWidth: pageContentWidth)
+                .frame(maxWidth: .infinity)
+            }
+            .ignoresSafeArea(.container, edges: .top)
+
+            Button {
+                dismiss()
+            } label: {
+                Image(systemName: "chevron.backward")
+                    .font(.system(size: 19, weight: .semibold))
+                    .foregroundStyle(ink)
+                    .frame(width: 48, height: 48)
+                    .background(.regularMaterial, in: Circle())
+                    .overlay { Circle().strokeBorder(.white.opacity(0.55), lineWidth: 1) }
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Back to Home")
+            .accessibilitySortPriority(1)
+            .padding(.horizontal, 20)
+            .padding(.top, 8)
+            .frame(maxWidth: pageContentWidth, alignment: .leading)
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            NavigationLink {
+                PreviewView()
+            } label: {
+                Label("Start Project", systemImage: "arrow.right")
+                    .font(.headline)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+            }
+            .buttonStyle(.borderedProminent)
+            .buttonBorderShape(.capsule)
+            .controlSize(.large)
+            .tint(sky)
+            .foregroundStyle(ink)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 10)
+            .frame(maxWidth: pageContentWidth)
+            .frame(maxWidth: .infinity)
+            .background(.regularMaterial)
+        }
+        .background(cream.ignoresSafeArea())
+        .foregroundStyle(ink)
+        .toolbar(.hidden, for: .navigationBar)
+        .onAppear { setNavigationHidden(true) }
+        .onDisappear { setNavigationHidden(false) }
+    }
+
+    private var details: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Round Coaster")
+                    .font(.system(.largeTitle, design: .rounded, weight: .bold))
+                    .accessibilityAddTraits(.isHeader)
+                Label("About 1 hour · About 10 cm across", systemImage: "clock")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+
+            let factsLayout = dynamicTypeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(spacing: 10))
+                : AnyLayout(HStackLayout(spacing: 10))
+            factsLayout {
+                fact("Key stitch", value: "Half double crochet")
+                fact("Difficulty", value: "Beginner")
+            }
+
+            VStack(alignment: .leading, spacing: 12) {
+                Text("What you’ll learn")
+                    .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
+                skill("Start with a magic circle")
+                skill("Work half double crochet in joined rounds")
+                skill("Space increases to keep your coaster flat")
+            }
+            .padding(18)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(sky.opacity(0.15), in: .rect(cornerRadius: 20))
+
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Preparation")
+                    .font(.title2.bold())
+                    .accessibilityAddTraits(.isHeader)
+                GroupBox {
                     VStack(alignment: .leading, spacing: 12) {
                         Label("Aran cotton and a 4 mm hook", systemImage: "circle.grid.2x2")
                         Label("Stitch marker and a metric ruler", systemImage: "ruler")
                         Link(destination: patternURL) {
                             Label("Read the six-round pattern", systemImage: "arrow.up.right")
                         }
-                    }.frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                NavigationLink {
-                    PreviewView()
-                } label: {
-                    Label("Preview on my table", systemImage: "arkit")
-                }
-                .buttonStyle(.borderedProminent)
-                .buttonBorderShape(.capsule)
-                .controlSize(.large)
-                .tint(sky)
-                .foregroundStyle(ink)
             }
-            .foregroundStyle(ink)
-            .frame(maxWidth: pageContentWidth, alignment: .leading)
-            .padding(32)
-            .frame(maxWidth: .infinity, alignment: .center)
         }
-        .background(cream)
-        .navigationTitle("Round Coaster")
-        .toolbar(.visible, for: .navigationBar)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func fact(_ title: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            Text(value).font(.headline)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, minHeight: 78, alignment: .topLeading)
+        .background(.white.opacity(0.75), in: .rect(cornerRadius: 18))
+        .accessibilityElement(children: .combine)
+    }
+
+    private func skill(_ title: String) -> some View {
+        Label {
+            Text(title)
+        } icon: {
+            Image(systemName: "checkmark.circle.fill")
+                .foregroundStyle(cobalt)
+                .accessibilityHidden(true)
+        }
+        .font(.subheadline)
     }
 }
 
