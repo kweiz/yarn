@@ -328,25 +328,27 @@ private struct CoasterProjectView: View {
                         .frame(maxWidth: .infinity)
                         .accessibilityLabel("Four round crochet coasters in cream, sage, and blue")
 
-                    if ARWorldTrackingConfiguration.isSupported {
-                        NavigationLink {
-                            PreviewView(startsInAR: true)
-                        } label: {
-                            Label("Preview on Table in AR", systemImage: "arkit")
+                    VStack(spacing: 0) {
+                        if ARWorldTrackingConfiguration.isSupported {
+                            NavigationLink {
+                                PreviewView(startsInAR: true)
+                            } label: {
+                                Label("Preview on Table in AR", systemImage: "arkit")
+                            }
+                            .buttonStyle(.bordered)
+                            .buttonBorderShape(.capsule)
+                            .controlSize(.large)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.top, 16)
                         }
-                        .buttonStyle(.bordered)
-                        .buttonBorderShape(.capsule)
-                        .controlSize(.large)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.top, 16)
-                    }
 
-                    details
-                        .padding(.top, 26)
-                        .padding(.bottom, 20)
+                        details
+                            .padding(.top, 26)
+                            .padding(.bottom, 20)
+                    }
+                    .padding(.horizontal, horizontalInset)
                 }
                 .frame(maxWidth: .infinity)
-                .padding(.horizontal, horizontalInset)
             }
             .ignoresSafeArea(.container, edges: .top)
 
