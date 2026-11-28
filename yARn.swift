@@ -1516,6 +1516,46 @@ private struct PatternPDF: Transferable {
             }
         }
     }
+
+    func instagramImages(with photo: UIImage) -> [UIImage]? {
+        guard photo.size.width > 0, photo.size.height > 0,
+              let provider = CGDataProvider(data: data as CFData), let document = CGPDFDocument(provider),
+              document.numberOfPages > 0 else { return nil }
+
+        let size = CGSize(width: 1080, height: 1350)
+        let bounds = CGRect(origin: .zero, size: size)
+        let format = UIGraphicsImageRendererFormat()
+        format.opaque = true
+        format.scale = 1
+        let renderer = UIGraphicsImageRenderer(size: size, format: format)
+        let cover = renderer.image { context in
+            UIColor.white.setFill()
+            context.fill(bounds)
+            let scale = min(size.width / photo.size.width, size.height / photo.size.height)
+            let width = photo.size.width * scale
+            let height = photo.size.height * scale
+            photo.draw(in: CGRect(x: (size.width - width) / 2, y: (size.height - height) / 2,
+                                  width: width, height: height))
+        }
+
+        var images = [cover]
+        for index in 1...document.numberOfPages {
+            guard let page = document.page(at: index) else { return nil }
+            let pageBounds = page.getBoxRect(.mediaBox).insetBy(dx: 25, dy: 10)
+            let scale = min(size.width / pageBounds.width, size.height / pageBounds.height)
+            images.append(renderer.image { context in
+                UIColor.white.setFill()
+                context.fill(bounds)
+                let drawing = context.cgContext
+                drawing.translateBy(x: (size.width - pageBounds.width * scale) / 2,
+                                    y: (size.height + pageBounds.height * scale) / 2)
+                drawing.scaleBy(x: scale, y: -scale)
+                drawing.translateBy(x: -pageBounds.minX, y: -pageBounds.minY)
+                drawing.drawPDFPage(page)
+            })
+        }
+        return images
+    }
 }
 
 private struct CoasterShareSheet: View {
@@ -1533,35 +1573,20 @@ private struct CoasterShareSheet: View {
                     photo.resizable().scaledToFit()
                         .frame(maxWidth: .infinity, maxHeight: 360)
                         .accessibilityLabel("Captured AR coaster on the table")
-                    ShareLink(item: snapshot.photoAndPattern,
-                              preview: SharePreview(snapshot.photoAndPattern.title, image: photo)) {
-                        Label("Share Photo and Pattern", systemImage: "square.and.arrow.up")
-                            .font(.headline)
+                    DisclosureGroup {
+                        ShareLink(item: snapshot.photoAndPattern,
+                                  preview: SharePreview(snapshot.photoAndPattern.title, image: photo)) {
+                            Label("Share as PDF", systemImage: "doc")
+                        }
+                        instagramOption
+                    } label: {
+                        Label("Share Photo and Pattern", systemImage: "square.and.arrow.up").font(.headline)
                     }
                     ShareLink(item: photo, preview: SharePreview("AR coaster photo", image: photo)) {
                         Label("Share Photo", systemImage: "square.and.arrow.up")
                     }
                     ShareLink(item: snapshot.pattern, preview: SharePreview("Round Coaster Pattern")) {
                         Label("Share Pattern PDF", systemImage: "doc")
-                    }
-                }
-
-                Section("Instagram") {
-                    if readyForInstagram {
-                        Text("Photo saved and caption copied. Select the photo in Instagram and paste the caption.")
-                        Link(destination: URL(string: "https://www.instagram.com/")!) {
-                            Label("Open Instagram", systemImage: "arrow.up.right")
-                        }
-                    } else {
-                        Button("Save Photo and Copy Caption", systemImage: "camera") {
-                            Task { await prepareForInstagram() }
-                        }
-                        .disabled(isPreparing)
-                    }
-                    if let saveError {
-                        Text(saveError)
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
                     }
                 }
             }
@@ -1572,6 +1597,35 @@ private struct CoasterShareSheet: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
+        }
+    }
+
+    @ViewBuilder
+    private var instagramOption: some View {
+        if readyForInstagram {
+            Text("Photo and pattern pages saved. In Instagram, select the photo first, then the pattern pages in order, and paste the copied caption.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            Link(destination: URL(string: "https://www.instagram.com/")!) {
+                Label("Open Instagram", systemImage: "arrow.up.right")
+            }
+        } else {
+            Button {
+                Task { await prepareForInstagram() }
+            } label: {
+                if isPreparing {
+                    ProgressView("Preparing Instagram post…")
+                } else {
+                    Label("Prepare for Instagram", systemImage: "camera")
+                }
+            }
+            .accessibilityHint("Saves the photo and pattern pages to Photos and copies the caption.")
+            .disabled(isPreparing)
+        }
+        if let saveError {
+            Text(saveError)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
         }
     }
 
@@ -1586,15 +1640,21 @@ private struct CoasterShareSheet: View {
             return
         }
 
+        guard let images = snapshot.pattern.instagramImages(with: snapshot.photo) else {
+            saveError = "The pattern images couldn’t be prepared. Try again or share the PDF."
+            return
+        }
+
         do {
-            let photo = snapshot.photo
             try await PHPhotoLibrary.shared().performChanges {
-                PHAssetChangeRequest.creationRequestForAsset(from: photo)
+                for image in images {
+                    PHAssetChangeRequest.creationRequestForAsset(from: image)
+                }
             }
             UIPasteboard.general.string = snapshot.instagramCaption
             readyForInstagram = true
         } catch {
-            saveError = "The photo couldn’t be saved. Try again or use Share Photo."
+            saveError = "The photo and pattern pages couldn’t be saved. Try again or share the PDF."
         }
     }
 }
@@ -2056,6 +2116,7 @@ private struct ProgressCheck: View {
     @State private var photo: UIImage?
     @State private var selectedPhoto: PhotosPickerItem?
     @State private var showingARMeasurement = false
+    @State private var arStoppingRound: Int?
     @State private var photoError = false
     @State private var videoLoadFailed = false
 
@@ -2096,6 +2157,16 @@ private struct ProgressCheck: View {
         if gap < -0.5 { return "Already past the target size." }
         if gap <= 0.5 { return "Within 0.5 cm of the target size." }
 
+        guard let count = additionalRoundsNeeded(for: diameter, after: round) else {
+            return "Measure again after the next round to estimate how many remain."
+        }
+        return count == 1 ? "About 1 more round to reach the target." : "About \(count) more rounds to reach the target."
+    }
+
+    private func additionalRoundsNeeded(for diameter: Double, after round: Int) -> Int? {
+        let gap = plan.target - diameter
+        guard gap > 0.5 else { return 0 }
+
         let previousRound = measurements.keys.filter { $0 < round }.max()
         let measuredGrowth = previousRound.flatMap { previous in
             measurements[previous].map { (diameter - $0) / Double(round - previous) }
@@ -2103,10 +2174,8 @@ private struct ProgressCheck: View {
         let averageGrowth = diameter / Double(round)
         // Ignore very small changes between taps that are likely measurement noise.
         let growth = measuredGrowth.flatMap { $0 >= averageGrowth / 4 ? $0 : nil } ?? averageGrowth
-        guard let count = Int(exactly: (gap / growth).rounded(.up)), count > 0 else {
-            return "Measure again after the next round to estimate how many remain."
-        }
-        return count == 1 ? "About 1 more round to reach the target." : "About \(count) more rounds to reach the target."
+        guard let count = Int(exactly: (gap / growth).rounded(.up)), count > 0 else { return nil }
+        return count
     }
 
     private var overview: some View {
@@ -2278,6 +2347,7 @@ private struct ProgressCheck: View {
                 selectedPhoto = nil
                 photoError = false
                 measurements[measuredRound] = diameter
+                arStoppingRound = additionalRoundsNeeded(for: diameter, after: measuredRound).map { measuredRound + $0 }
             }
         }
     }
@@ -2287,6 +2357,7 @@ private struct ProgressCheck: View {
             Link("Original coaster pattern", destination: patternURL)
             ForEach(plan.crochetRounds) { round in
                 let isCurrent = round.number > 1 && round.number == self.round
+                let isEstimatedStop = round.number == arStoppingRound
                 let isComplete = Binding(
                     get: { completedRounds.contains(round.number) },
                     set: { complete in
@@ -2327,13 +2398,17 @@ private struct ProgressCheck: View {
                         .buttonStyle(.plain)
                         .accessibilityRepresentation {
                             Toggle(isOn: isComplete) {
-                                Text("\(title), \(round.stitches) stitches, \(round.color.rawValue)")
+                                if isEstimatedStop {
+                                    Text("\(title), estimated stop, \(round.stitches) stitches, \(round.color.rawValue)")
+                                } else {
+                                    Text("\(title), \(round.stitches) stitches, \(round.color.rawValue)")
+                                }
                             }
                             .accessibilityAddTraits(isCurrent ? .isSelected : [])
                         }
 
-                        if isCurrent {
-                            Text("Checking")
+                        if isEstimatedStop || isCurrent {
+                            Text(isEstimatedStop ? "Estimated stop" : "Checking")
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(cobalt)
                         }
@@ -2347,7 +2422,20 @@ private struct ProgressCheck: View {
                 .padding(.vertical, 4)
                 .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
                 .alignmentGuide(.listRowSeparatorTrailing) { $0[.trailing] }
-                .listRowSeparator(round.number < plan.rounds ? .visible : .hidden, edges: .bottom)
+                .listRowSeparator(round.number < plan.rounds || (arStoppingRound ?? 0) > plan.rounds ? .visible : .hidden,
+                                  edges: .bottom)
+                .listRowBackground(isEstimatedStop ? sky.opacity(0.28) : Color(uiColor: .secondarySystemGroupedBackground))
+            }
+            if let arStoppingRound, arStoppingRound > plan.rounds {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Estimated stop · Round \(arStoppingRound)")
+                        .font(.headline)
+                        .foregroundStyle(cobalt)
+                    Text("Beyond the \(plan.rounds) rounds in this pattern.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                .listRowBackground(sky.opacity(0.28))
             }
         }
     }
