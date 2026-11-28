@@ -1440,29 +1440,39 @@ private struct CoasterSnapshot: Identifiable {
     let id = UUID()
     let photo: UIImage
     let pattern: PatternPDF
+    let photoAndPattern: PatternPDF
     let instagramCaption: String
 
     init(photo: UIImage, plan: CoasterPlan) {
         self.photo = photo
-        pattern = PatternPDF(sections: plan.shareSections)
+        let sections = plan.shareSections
+        pattern = PatternPDF(sections: sections)
+        photoAndPattern = PatternPDF(sections: sections, photo: photo)
         instagramCaption = plan.instagramCaption
     }
 }
 
 private struct PatternPDF: Transferable {
     let data: Data
+    let title: String
 
     static var transferRepresentation: some TransferRepresentation {
-        DataRepresentation(exportedContentType: .pdf) { $0.data }
-            .suggestedFileName("Round Coaster Pattern")
+        FileRepresentation(exportedContentType: .pdf) { document in
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let file = folder.appendingPathComponent(document.title).appendingPathExtension("pdf")
+            try document.data.write(to: file, options: .atomic)
+            return SentTransferredFile(file)
+        }
     }
 
-    init(sections: [(heading: String?, body: String)]) {
+    init(sections: [(heading: String?, body: String)], photo: UIImage? = nil) {
         let page = CGRect(x: 0, y: 0, width: 595, height: 842)
         let content = page.insetBy(dx: 42, dy: 40)
         let options: NSStringDrawingOptions = [.usesLineFragmentOrigin, .usesFontLeading]
         let format = UIGraphicsPDFRendererFormat()
-        format.documentInfo = [kCGPDFContextTitle as String: "Round Coaster Pattern"]
+        title = photo == nil ? "Round Coaster Pattern" : "Round Coaster Photo and Pattern"
+        format.documentInfo = [kCGPDFContextTitle as String: title]
 
         data = UIGraphicsPDFRenderer(bounds: page, format: format).pdfData { context in
             var pageNumber = 0
@@ -1494,6 +1504,15 @@ private struct PatternPDF: Transferable {
                 block.draw(with: CGRect(x: content.minX, y: y, width: content.width, height: height),
                            options: options, context: nil)
                 y += height + 7
+
+                if index == 0, let photo, photo.size.width > 0, photo.size.height > 0 {
+                    let scale = min(content.width / photo.size.width, 360 / photo.size.height)
+                    let width = photo.size.width * scale
+                    let height = photo.size.height * scale
+                    if y + height > content.maxY { beginPage() }
+                    photo.draw(in: CGRect(x: content.midX - width / 2, y: y, width: width, height: height))
+                    y += height + 14
+                }
             }
         }
     }
@@ -1514,6 +1533,11 @@ private struct CoasterShareSheet: View {
                     photo.resizable().scaledToFit()
                         .frame(maxWidth: .infinity, maxHeight: 360)
                         .accessibilityLabel("Captured AR coaster on the table")
+                    ShareLink(item: snapshot.photoAndPattern,
+                              preview: SharePreview(snapshot.photoAndPattern.title, image: photo)) {
+                        Label("Share Photo and Pattern", systemImage: "square.and.arrow.up")
+                            .font(.headline)
+                    }
                     ShareLink(item: photo, preview: SharePreview("AR coaster photo", image: photo)) {
                         Label("Share Photo", systemImage: "square.and.arrow.up")
                     }
