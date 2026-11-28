@@ -311,7 +311,12 @@ struct PatternView: View {
 private struct CoasterProjectView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.setYarnNavigationHidden) private var setNavigationHidden
+
+    private var horizontalInset: CGFloat {
+        UIDevice.current.userInterfaceIdiom == .phone || horizontalSizeClass == .compact ? 24 : 32
+    }
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -324,12 +329,11 @@ private struct CoasterProjectView: View {
                         .accessibilityLabel("Four round crochet coasters in cream, sage, and blue")
 
                     details
-                        .padding(.horizontal, 20)
                         .padding(.top, 26)
                         .padding(.bottom, 20)
                 }
-                .frame(maxWidth: pageContentWidth)
                 .frame(maxWidth: .infinity)
+                .padding(.horizontal, horizontalInset)
             }
             .ignoresSafeArea(.container, edges: .top)
 
@@ -346,7 +350,7 @@ private struct CoasterProjectView: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Back to Home")
             .accessibilitySortPriority(1)
-            .padding(.horizontal, 20)
+            .padding(.horizontal, horizontalInset)
             .padding(.top, 8)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -363,9 +367,8 @@ private struct CoasterProjectView: View {
             .controlSize(.large)
             .tint(sky)
             .foregroundStyle(ink)
-            .padding(.horizontal, 20)
+            .padding(.horizontal, horizontalInset)
             .padding(.vertical, 10)
-            .frame(maxWidth: pageContentWidth)
             .frame(maxWidth: .infinity)
             .background(.regularMaterial)
         }
