@@ -79,7 +79,7 @@ private extension EnvironmentValues {
 private enum YarnTab: String, CaseIterable {
     case home = "Home"
     case camera = "Camera"
-    case profile = "Profile"
+    case profile = "Me"
 
     func symbol(selected: Bool) -> String {
         switch self {
@@ -205,7 +205,7 @@ private struct ProfileView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
-                Text("Profile")
+                Text("Me")
                     .font(.system(.largeTitle, design: .serif, weight: .heavy))
                     .accessibilityAddTraits(.isHeader)
                 GroupBox {
