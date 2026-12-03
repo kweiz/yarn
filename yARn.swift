@@ -99,13 +99,13 @@ private struct YarnReturnHomeKey: EnvironmentKey {
     static let defaultValue: () -> Void = {}
 }
 
-private extension EnvironmentValues {
+extension EnvironmentValues {
     var isYarnTabActive: Bool {
         get { self[YarnTabActiveKey.self] }
         set { self[YarnTabActiveKey.self] = newValue }
     }
 
-    var setYarnNavigationHidden: (YarnNavigationOverlay, Bool) -> Void {
+    fileprivate var setYarnNavigationHidden: (YarnNavigationOverlay, Bool) -> Void {
         get { self[YarnNavigationVisibilityKey.self] }
         set { self[YarnNavigationVisibilityKey.self] = newValue }
     }
@@ -118,13 +118,15 @@ private extension EnvironmentValues {
 
 private enum YarnTab: String, CaseIterable {
     case home = "Home"
-    case camera = "Camera"
+    case studio = "Simulate"
+    case camera = "View in AR"
     case profile = "Me"
 
     func symbol(selected: Bool) -> String {
         switch self {
         case .home: selected ? "house.fill" : "house"
-        case .camera: "camera.fill"
+        case .studio: "point.3.connected.trianglepath.dotted"
+        case .camera: "arkit"
         case .profile: selected ? "person.crop.circle.fill" : "person.crop.circle"
         }
     }
@@ -133,22 +135,20 @@ private enum YarnTab: String, CaseIterable {
 private struct YarnNavigation: View {
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var selectedTab: YarnTab = .home
-    @State private var tabBeforeCamera: YarnTab = .home
     @State private var navigationOverlays: Set<YarnNavigationOverlay> = []
     @State private var projectNavigationID = UUID()
 
     var body: some View {
         GeometryReader { window in
             let showsRail = window.size.width >= 740 && verticalSizeClass != .compact
-            ZStack {
-                page(.home) { PatternView() }
-                page(.camera) {
-                    PreviewView(startsInAR: true) { selectTab(tabBeforeCamera) }
-                }
-                page(.profile) { ProfileView() }
-            }
-            .safeAreaInset(edge: .leading, spacing: 0) {
+            HStack(spacing: 0) {
                 if showsRail && navigationOverlays.isEmpty { rail }
+                ZStack {
+                    page(.home) { PatternView() }
+                    page(.studio) { PatternStudio() }
+                    page(.camera) { ExportedARView() }
+                    page(.profile) { ProfileView() }
+                }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if !showsRail && navigationOverlays.isEmpty { bottomBar }
@@ -184,7 +184,6 @@ private struct YarnNavigation: View {
 
     private func selectTab(_ tab: YarnTab) {
         guard selectedTab != tab else { return }
-        if tab == .camera { tabBeforeCamera = selectedTab }
         navigationOverlays.removeAll()
         selectedTab = tab
     }
@@ -414,11 +413,11 @@ private struct CoasterProjectView: View {
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: usesCompactLayout ? 8 : 10) {
-                if ARWorldTrackingConfiguration.isSupported {
+                Group {
                     NavigationLink {
-                        PreviewView(startsInAR: true)
+                        PatternStudio()
                     } label: {
-                        Label("View and amend pattern in AR", systemImage: "arkit")
+                        Label("Simulate pattern", systemImage: "cube")
                             .font(usesCompactLayout ? .subheadline.weight(.semibold) : .headline)
                             .frame(maxWidth: .infinity, minHeight: usesCompactLayout ? 36 : 44)
                     }
@@ -625,6 +624,31 @@ private enum CoasterPattern {
 
     static func stitches(in round: Int) -> Int { round * stitchesPerRound }
 
+    enum Stitch: Equatable {
+        case single, increase, decrease
+
+        var parents: Int { self == .decrease ? 2 : 1 }
+        var children: Int { self == .increase ? 2 : 1 }
+    }
+
+    static func stitchOperations(round: Int, count: Int, previous: Int) -> [Stitch] {
+        if round == 1 { return Array(repeating: .single, count: count) }
+        if count == stitches(in: round), previous == stitches(in: round - 1) {
+            let spacing = round - 1
+            let offset = round.isMultiple(of: 2) ? (round - 2) / 2 : round - 2
+            return (0..<previous).map { $0 % spacing == offset ? .increase : .single }
+        }
+
+        let slots = min(count, previous)
+        let changes = abs(count - previous)
+        let operation: Stitch = count > previous ? .increase : .decrease
+        return (0..<slots).map { slot in
+            let before = (slot * changes + slots / 2) / slots
+            let after = ((slot + 1) * changes + slots / 2) / slots
+            return after == before ? .single : operation
+        }
+    }
+
     static func target(from diameter: Double) -> Double {
         min(diameterRange.upperBound, max(diameterRange.lowerBound, (diameter * 10).rounded() / 10))
     }
@@ -784,11 +808,26 @@ private struct CoasterPlan {
         if current == previous {
             return "Chain 1 and work one single crochet in each stitch."
         }
-        let changes = abs(current - previous)
-        let operation = current > previous
-            ? (changes == 1 ? "increase" : "increases")
-            : (changes == 1 ? "decrease" : "decreases")
-        return "Chain 1. Space \(changes) \(operation) evenly and work one single crochet in each remaining stitch."
+        let operations = CoasterPattern.stitchOperations(round: number, count: current, previous: previous)
+        var runs: [(stitch: CoasterPattern.Stitch, count: Int)] = []
+        for stitch in operations {
+            if runs.last?.stitch == stitch {
+                runs[runs.count - 1].count += 1
+            } else {
+                runs.append((stitch, 1))
+            }
+        }
+        let sequence = runs.map { run in
+            switch run.stitch {
+            case .single: run.count == 1 ? "sc" : "\(run.count) sc"
+            case .increase: run.count == 1 ? "inc" : "\(run.count) inc"
+            case .decrease: run.count == 1 ? "dec" : "\(run.count) dec"
+            }
+        }.joined(separator: ", ")
+        let definition = current > previous
+            ? "Inc: work 2 single crochets into the same stitch."
+            : "Dec: single crochet the next 2 stitches together."
+        return "Chain 1. Work \(sequence). Sc: single crochet in the next stitch. \(definition)"
     }
 
     var shareSections: [(heading: String?, body: String)] {
@@ -857,6 +896,8 @@ struct PreviewView: View {
     @State private var editingRound = 1
     @State private var showsRoundEditor = false
     @State private var placed = false
+    @State private var yarnFinish: PreviewYarnFinish = .cotton
+    @State private var showsOrbitPreview = false
     @State private var isRouteVisible = false
     @State private var camera = CoasterCamera()
     @State private var isTakingSnapshot = false
@@ -894,6 +935,16 @@ struct PreviewView: View {
     private func updateSetup(_ updated: CoasterSetup) {
         setup = updated
         recommendSetup = false
+    }
+
+    private func resetPattern() {
+        setup = .original
+        requestedDiameter = nil
+        recommendSetup = true
+        roundEdits.removeAll()
+        yarnFinish = .cotton
+        round = 0
+        editingRound = 1
     }
 
     var body: some View {
@@ -947,6 +998,27 @@ struct PreviewView: View {
             placed = false
             setNavigationHidden(.instructions, false)
         }
+        .sheet(isPresented: $showsOrbitPreview) {
+            NavigationStack {
+                CoasterAR(diameter: previewDiameter, rounds: plan.crochetRounds, finish: yarnFinish,
+                          orbit: true, placed: .constant(false), camera: camera, onResize: { _ in })
+                    .overlay(alignment: .bottom) {
+                        Text("Drag to rotate. Pinch to zoom.")
+                            .font(.footnote)
+                            .padding(12)
+                            .background(.regularMaterial, in: Capsule())
+                            .padding()
+                            .allowsHitTesting(false)
+                    }
+                    .navigationTitle("3D coaster")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done") { showsOrbitPreview = false }
+                        }
+                    }
+            }
+        }
         .sheet(item: $snapshot) { snapshot in
             CoasterShareSheet(snapshot: snapshot)
         }
@@ -960,7 +1032,7 @@ struct PreviewView: View {
     @ViewBuilder
     private var preview: some View {
         if isCameraOpen {
-            CoasterAR(diameter: previewDiameter, rounds: plan.crochetRounds,
+            CoasterAR(diameter: previewDiameter, rounds: plan.crochetRounds, finish: yarnFinish,
                       placed: $placed, camera: camera, onResize: setTarget)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .overlay(alignment: .top) {
@@ -973,6 +1045,18 @@ struct PreviewView: View {
                             .background(.regularMaterial, in: Capsule())
                             .frame(maxWidth: .infinity)
                             .allowsHitTesting(false)
+
+                        Button {
+                            showsOrbitPreview = true
+                        } label: {
+                            Image(systemName: "cube")
+                                .font(.system(size: 18, weight: .semibold))
+                                .foregroundStyle(ink)
+                                .frame(width: 44, height: 44)
+                                .background(.regularMaterial, in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Inspect coaster in 3D")
                     }
                     .padding(12)
                 }
@@ -1021,6 +1105,15 @@ struct PreviewView: View {
             if isCameraMode {
                 roundCoasterTitle
                 sizeSummary
+                Button(action: resetPattern) {
+                    Text("Reset")
+                        .foregroundStyle(ink)
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .buttonBorderShape(.capsule)
+                .tint(sky)
+                .accessibilityLabel("Reset pattern to defaults")
                 materialControls
                 cameraRoundList
             } else {
@@ -1112,9 +1205,8 @@ struct PreviewView: View {
     private var cameraRoundList: some View {
         let rounds = plan.crochetRounds
         return VStack(alignment: .leading, spacing: 8) {
-            resettableHeading("Edit rounds", resetLabel: "Reset round edits") {
-                roundEdits.removeAll()
-            }
+            Text("Edit rounds").font(.title2.bold())
+                .accessibilityAddTraits(.isHeader)
             ForEach(rounds) { row in
                 HStack(spacing: 10) {
                     Stepper(value: Binding(get: { row.stitches }, set: { value in
@@ -1165,14 +1257,16 @@ struct PreviewView: View {
         HStack(spacing: 12) {
             Text(title).font(.title2.bold())
                 .accessibilityAddTraits(.isHeader)
-            Spacer(minLength: 0)
-            Button(action: reset) {
-                Text("Reset").foregroundStyle(ink)
+            if !isCameraMode {
+                Spacer(minLength: 0)
+                Button(action: reset) {
+                    Text("Reset").foregroundStyle(ink)
+                }
+                .buttonStyle(.borderedProminent)
+                .buttonBorderShape(.capsule)
+                .tint(sky)
+                .accessibilityLabel(resetLabel)
             }
-            .buttonStyle(.borderedProminent)
-            .buttonBorderShape(.capsule)
-            .tint(sky)
-            .accessibilityLabel(resetLabel)
         }
     }
 
@@ -1216,6 +1310,14 @@ struct PreviewView: View {
                 .pickerStyle(.menu)
                 Text(plan.setup.yarn.guide.description)
                     .font(.footnote).foregroundStyle(.secondary)
+                if isCameraMode {
+                    Picker("Yarn texture", selection: $yarnFinish) {
+                        ForEach(PreviewYarnFinish.allCases, id: \.self) { finish in
+                            Text(finish.rawValue).tag(finish)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                }
             }
             VStack(alignment: .leading, spacing: 8) {
                 resettableHeading("Hook", resetLabel: "Reset hook size") {
@@ -1659,9 +1761,25 @@ private struct CoasterShareSheet: View {
     }
 }
 
+enum PreviewYarnFinish: String, CaseIterable {
+    case cotton = "Matte cotton"
+    case mercerized = "Mercerized cotton"
+    case tweed = "Tweed"
+
+    var roughness: Float {
+        switch self {
+        case .cotton: 0.86
+        case .mercerized: 0.32
+        case .tweed: 0.96
+        }
+    }
+}
+
 private struct CoasterAR: UIViewRepresentable {
     let diameter: Double
     let rounds: [CoasterRound]?
+    let finish: PreviewYarnFinish
+    var orbit = false
     @Binding var placed: Bool
     let camera: CoasterCamera
     let onResize: (Double) -> Void
@@ -1669,7 +1787,11 @@ private struct CoasterAR: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeUIView(context: Context) -> ARView {
-        let view = ARView(frame: .zero, cameraMode: .ar, automaticallyConfigureSession: false)
+        let view = ARView(frame: .zero, cameraMode: orbit ? .nonAR : .ar, automaticallyConfigureSession: false)
+        if orbit {
+            context.coordinator.attachOrbit(to: view)
+            return view
+        }
         let config = ARWorldTrackingConfiguration()
         config.planeDetection = [.horizontal]
         context.coordinator.attach(to: view)
@@ -1696,12 +1818,13 @@ private struct CoasterAR: UIViewRepresentable {
             placement.wrappedValue = true
         }
         context.coordinator.didResize = onResize
-        context.coordinator.updateRounds(rounds)
+        context.coordinator.updateRounds(rounds, finish: finish)
         context.coordinator.resize()
     }
 
     static func dismantleUIView(_ view: ARView, coordinator: Coordinator) {
         coordinator.stopGuideUpdates()
+        coordinator.cancelRelaxation()
         view.session.pause()
     }
 
@@ -1717,10 +1840,17 @@ private struct CoasterAR: UIViewRepresentable {
         private var roundSurface: Entity?
         private var roundModels: [Int: ModelEntity] = [:]
         private var renderedRounds: [CoasterRound]?
+        private var renderedFinish: PreviewYarnFinish = .cotton
+        private var relaxationTask: Task<Void, Never>?
+        private let yarnMaterials = YarnMaterials()
         private var dragOffset: SIMD3<Float>?
         private var pinchStartDiameter: Double?
         private let diameterGuide = ARDiameterGuide(frame: .zero)
         private var guideUpdates: CADisplayLink?
+        private var orbitCamera: PerspectiveCamera?
+        private var orbitAzimuth: Float = 0
+        private var orbitElevation: Float = 0.85
+        private var orbitZoom: Float = 1
         private lazy var coasterMaterial: UnlitMaterial? = {
             guard let image = UIImage(named: "CoasterTexture")?.cgImage,
                   let texture = try? TextureResource(image: image, options: .init(semantic: .color))
@@ -1736,6 +1866,64 @@ private struct CoasterAR: UIViewRepresentable {
             diameterGuide.frame = view.bounds
             diameterGuide.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             view.addSubview(diameterGuide)
+        }
+
+        func attachOrbit(to view: ARView) {
+            view.environment.background = .color(UIColor(white: 0.12, alpha: 1))
+            let scene = AnchorEntity(world: .zero)
+            let camera = PerspectiveCamera()
+            camera.camera.fieldOfViewInDegrees = 38
+            orbitCamera = camera
+            scene.addChild(camera)
+
+            let key = DirectionalLight()
+            key.light.intensity = 1_700
+            key.look(at: .zero, from: [-0.14, 0.22, 0.18], relativeTo: nil)
+            scene.addChild(key)
+            let fill = DirectionalLight()
+            fill.light.intensity = 650
+            fill.look(at: .zero, from: [0.12, -0.15, -0.10], relativeTo: nil)
+            scene.addChild(fill)
+
+            let preview = Entity()
+            let rounds = Entity()
+            let fallback = Entity()
+            preview.addChild(rounds)
+            preview.addChild(fallback)
+            sizedPreview = preview
+            roundSurface = rounds
+            photoSurface = fallback
+            scene.addChild(preview)
+            view.scene.addAnchor(scene)
+
+            let pan = UIPanGestureRecognizer(target: self, action: #selector(rotateOrbit(_:)))
+            pan.maximumNumberOfTouches = 1
+            let pinch = UIPinchGestureRecognizer(target: self, action: #selector(zoomOrbit(_:)))
+            view.addGestureRecognizer(pan)
+            view.addGestureRecognizer(pinch)
+            updateOrbitCamera()
+        }
+
+        @objc private func rotateOrbit(_ gesture: UIPanGestureRecognizer) {
+            let delta = gesture.translation(in: gesture.view)
+            gesture.setTranslation(.zero, in: gesture.view)
+            orbitAzimuth -= Float(delta.x) * 0.012
+            orbitElevation = min(1.52, max(-1.52, orbitElevation + Float(delta.y) * 0.012))
+            updateOrbitCamera()
+        }
+
+        @objc private func zoomOrbit(_ gesture: UIPinchGestureRecognizer) {
+            orbitZoom = min(2.5, max(0.65, orbitZoom * Float(gesture.scale)))
+            gesture.scale = 1
+            updateOrbitCamera()
+        }
+
+        private func updateOrbitCamera() {
+            let distance = Float(diameter / 100) * 1.95 / orbitZoom
+            let horizontal = distance * cos(orbitElevation)
+            let eye = SIMD3<Float>(horizontal * sin(orbitAzimuth), distance * sin(orbitElevation),
+                                   horizontal * cos(orbitAzimuth))
+            orbitCamera?.look(at: .zero, from: eye, relativeTo: nil)
         }
 
         func stopGuideUpdates() {
@@ -1790,7 +1978,7 @@ private struct CoasterAR: UIViewRepresentable {
             roundModels.removeAll()
             let activeRounds = renderedRounds
             renderedRounds = nil
-            updateRounds(activeRounds)
+            updateRounds(activeRounds, finish: renderedFinish)
             resize()
             if guideUpdates == nil {
                 let updates = CADisplayLink(target: self, selector: #selector(updateDiameterGuide))
@@ -1802,96 +1990,118 @@ private struct CoasterAR: UIViewRepresentable {
 
         func resize() {
             let factor = Float(diameter / CoasterPattern.originalDiameter)
-            sizedPreview?.scale = [factor, 1, factor]
+            if orbitCamera != nil {
+                sizedPreview?.scale = SIMD3(repeating: factor)
+                updateOrbitCamera()
+            } else {
+                sizedPreview?.scale = [factor, 1, factor]
+            }
         }
 
-        func updateRounds(_ rounds: [CoasterRound]?) {
+        func cancelRelaxation() {
+            relaxationTask?.cancel()
+            relaxationTask = nil
+        }
+
+        func updateRounds(_ rounds: [CoasterRound]?, finish: PreviewYarnFinish) {
             let previous = renderedRounds
+            let finishChanged = finish != renderedFinish
             renderedRounds = rounds
+            renderedFinish = finish
             guard let roundSurface, let photoSurface else { return }
             guard let rounds else {
+                cancelRelaxation()
+                roundSurface.children.removeAll()
+                roundModels.removeAll()
                 photoSurface.isEnabled = true
                 roundSurface.isEnabled = false
-                if previous != nil {
-                    roundSurface.children.removeAll()
-                    roundModels.removeAll()
+                return
+            }
+
+            guard previous?.map(\.stitches) != rounds.map(\.stitches) else {
+                for row in rounds where finishChanged || previous?[row.number - 1].color != row.color {
+                    roundModels[row.number]?.model?.materials = [yarnMaterials.material(row.color.uiColor, finish: finish)]
                 }
                 return
             }
 
-            if previous?.count != rounds.count {
-                roundSurface.children.removeAll()
-                roundModels.removeAll()
-            }
-            for row in rounds {
-                let oldRow = previous?.count == rounds.count ? previous?[row.number - 1] : nil
-                if let model = roundModels[row.number], oldRow?.stitches == row.stitches {
-                    if oldRow?.color != row.color {
-                        model.model?.materials = [Self.yarnMaterial(row.color)]
-                    }
-                } else {
-                    roundModels.removeValue(forKey: row.number)?.removeFromParent()
-                    guard let mesh = try? Self.roundMesh(row, roundCount: rounds.count) else { continue }
-                    let model = ModelEntity(mesh: mesh, materials: [Self.yarnMaterial(row.color)])
-                    roundSurface.addChild(model)
-                    roundModels[row.number] = model
+            cancelRelaxation()
+            let cupped = orbitCamera != nil
+            relaxationTask = Task { [weak self] in
+                let simulation = Task.detached(priority: .userInitiated) {
+                    CoasterYarnRelaxation.solve(stitchCounts: rounds.map(\.stitches), cupped: cupped)
                 }
+                let paths = await withTaskCancellationHandler {
+                    await simulation.value
+                } onCancel: {
+                    simulation.cancel()
+                }
+                guard !Task.isCancelled, let self, let paths, let current = self.renderedRounds else { return }
+
+                // Swap the finished assembly together so an edit never mixes old and new stitch positions.
+                var models: [Int: ModelEntity] = [:]
+                for (row, strand) in zip(current, paths) {
+                    guard let mesh = try? Self.roundMesh("Round-\(row.number)", strand: strand) else { return }
+                    models[row.number] = ModelEntity(mesh: mesh,
+                        materials: [self.yarnMaterials.material(row.color.uiColor, finish: self.renderedFinish)])
+                }
+                roundSurface.children.removeAll()
+                for row in current {
+                    if let model = models[row.number] { roundSurface.addChild(model) }
+                }
+                self.roundModels = models
+                photoSurface.isEnabled = false
+                roundSurface.isEnabled = true
             }
-            photoSurface.isEnabled = roundModels.count != rounds.count
-            roundSurface.isEnabled = !photoSurface.isEnabled
         }
 
-        private static func yarnMaterial(_ color: RoundYarnColor) -> SimpleMaterial {
-            SimpleMaterial(color: color.uiColor, roughness: 0.9, isMetallic: false)
-        }
-
-        private static func roundMesh(_ round: CoasterRound, roundCount: Int) throws -> MeshResource {
-            let band = Float(CoasterPattern.originalDiameter / 200) / Float(roundCount)
-            let radius = (Float(round.number) - 0.5) * band
-            let loopWidth = min(band * 0.60, (.pi * radius / Float(round.stitches)) * 0.87)
-            let loopLength = band * 0.41
-            let threadRadius = min(band * 0.17, loopWidth * 0.60)
-            let up = SIMD3<Float>(0, 1, 0)
-            let segments = 14
-            let sides = 6
+        fileprivate static func roundMesh(_ name: String, strand: YarnRoundMesh) throws -> MeshResource {
+            let sides = 12
+            let stride = sides + 1
+            let ringNormals = (0...sides).map { side in
+                let angle = Float(side % sides) * 2 * .pi / Float(sides)
+                return SIMD2<Float>(cos(angle), sin(angle))
+            }
+            let count = strand.rings.count
             var positions: [SIMD3<Float>] = []
             var normals: [SIMD3<Float>] = []
+            var uvs: [SIMD2<Float>] = []
             var triangles: [UInt32] = []
-            let vertexCount = round.stitches * segments * sides
-            positions.reserveCapacity(vertexCount)
-            normals.reserveCapacity(vertexCount)
-            triangles.reserveCapacity(vertexCount * 6)
-            for stitch in 0..<round.stitches {
-                let heading = (Float(stitch) + (round.number.isMultiple(of: 2) ? 0.5 : 0))
-                    * 2 * .pi / Float(round.stitches)
-                let outward = SIMD3<Float>(cos(heading), 0, sin(heading))
-                let tangent = SIMD3<Float>(-sin(heading), 0, cos(heading))
-                let base = UInt32(positions.count)
-                for segment in 0..<segments {
-                    let angle = Float(segment) * 2 * .pi / Float(segments)
-                    let centre = outward * (radius + loopLength * cos(angle))
-                        + tangent * (loopWidth * sin(angle))
-                        + up * (0.0008 + threadRadius * (1.3 + 0.35 * sin(angle)))
-                    let loopNormal = simd_normalize(outward * (loopWidth * cos(angle))
-                                                   + tangent * (loopLength * sin(angle)))
-                    for side in 0..<sides {
-                        let twist = Float(side) * 2 * .pi / Float(sides)
-                        let normal = loopNormal * cos(twist) + up * sin(twist)
-                        positions.append(centre + normal * threadRadius)
-                        normals.append(normal)
-                        let nextSide = (side + 1) % sides
-                        let nextSegment = (segment + 1) % segments
-                        let a = base + UInt32(segment * sides + side)
-                        let b = base + UInt32(segment * sides + nextSide)
-                        let c = base + UInt32(nextSegment * sides + side)
-                        let d = base + UInt32(nextSegment * sides + nextSide)
-                        triangles.append(contentsOf: [a, b, c, b, d, c])
+            positions.reserveCapacity(count * stride + 2)
+            normals.reserveCapacity(count * stride + 2)
+            uvs.reserveCapacity(count * stride + 2)
+            triangles.reserveCapacity((count - 1) * sides * 6 + sides * 6)
+
+            for (segment, ring) in strand.rings.enumerated() {
+                for (side, coordinates) in ringNormals.enumerated() {
+                    let normal = ring.normal * coordinates.x + ring.binormal * coordinates.y
+                    positions.append(ring.centre + normal * strand.radius)
+                    normals.append(normal)
+                    uvs.append([ring.textureDistance, Float(side) / Float(sides)])
+                    if segment < count - 1 && side < sides {
+                        let a = UInt32(segment * stride + side)
+                        let c = a + UInt32(stride)
+                        triangles.append(contentsOf: [a, a + 1, c, a + 1, c + 1, c])
                     }
                 }
             }
-            var mesh = MeshDescriptor(name: "round-\(round.number)")
+
+            for (segment, isStart) in [(0, true), (count - 1, false)] {
+                guard isStart ? strand.startsStrand : strand.endsStrand else { continue }
+                let ring = strand.rings[segment]
+                let centre = UInt32(positions.count)
+                positions.append(ring.centre)
+                normals.append(simd_cross(ring.normal, ring.binormal) * (isStart ? -1 : 1))
+                uvs.append([ring.textureDistance, 0.5])
+                for side in 0..<sides {
+                    let a = UInt32(segment * stride + side)
+                    triangles.append(contentsOf: isStart ? [centre, a + 1, a] : [centre, a, a + 1])
+                }
+            }
+            var mesh = MeshDescriptor(name: name)
             mesh.positions = MeshBuffers.Positions(positions)
             mesh.normals = MeshBuffers.Normals(normals)
+            mesh.textureCoordinates = MeshBuffers.TextureCoordinates(uvs)
             mesh.primitives = .triangles(triangles)
             return try MeshResource.generate(from: [mesh])
         }
@@ -1968,6 +2178,346 @@ private struct CoasterAR: UIViewRepresentable {
             }
             diameterGuide.update(from: left, to: right, diameter: diameter,
                                  cameraFrame: view.session.currentFrame)
+        }
+    }
+}
+
+struct YarnRoundMesh: Sendable {
+    struct Ring: Sendable {
+        let centre: SIMD3<Float>
+        let normal: SIMD3<Float>
+        let binormal: SIMD3<Float>
+        let textureDistance: Float
+    }
+
+    let rings: [Ring]
+    let radius: Float
+    let startsStrand: Bool
+    let endsStrand: Bool
+}
+
+enum CoasterYarnRelaxation {
+    typealias Point = SIMD3<Float>
+    private static let yarnRadius: Float = 0.21
+    private static let diameter = 2 * yarnRadius
+    private static let up: Point = [0, 1, 0]
+
+    struct Link {
+        let a: Int
+        let b: Int
+    }
+
+    private struct Cell: Hashable {
+        let x: Int
+        let z: Int
+    }
+
+    struct Strand {
+        var points: [Point] = []
+        var attachments: [Link] = []
+        var crownNeighbors: [Link] = []
+        var roundRanges: [ClosedRange<Int>] = []
+
+        // Resample the working yarn in order. Control-point indices remain available for attachments.
+        mutating func append(_ knots: [Point]) -> [Int] {
+            guard let first = knots.first else { return [] }
+            if points.isEmpty { points.append(first) }
+            var controls = knots
+            if let tip = points.last, simd_distance_squared(tip, first) > 1e-8 {
+                controls.insert(tip, at: 0)
+            }
+            var indices = [points.count - 1]
+            for i in 0..<(controls.count - 1) {
+                let b = controls[i]
+                let c = controls[i + 1]
+                let a = i > 0 ? controls[i - 1] : b + (b - c)
+                let d = i + 2 < controls.count ? controls[i + 2] : c + (c - b)
+                let steps = max(1, Int(ceil(simd_distance(b, c) / 0.22)))
+                let linear = c - a
+                let quadratic = 2 * a - 5 * b + 4 * c - d
+                let cubic = -a + 3 * b - 3 * c + d
+                for j in 1...steps {
+                    let t = Float(j) / Float(steps)
+                    points.append(j == steps ? c : b + 0.5 * t * (linear + t * (quadratic + t * cubic)))
+                }
+                indices.append(points.count - 1)
+            }
+            return Array(indices.suffix(knots.count))
+        }
+    }
+
+    private struct Crown {
+        let centre: Point
+        let outward: Point
+        let tangent: Point
+        let sample: Int
+    }
+
+    static func solve(stitchCounts: [Int], cupped: Bool) -> [YarnRoundMesh]? {
+        guard !stitchCounts.isEmpty else { return [] }
+        var strand = Strand()
+        let outerRadius = Float(stitchCounts.count)
+        let bandInMetres = Float(CoasterPattern.originalDiameter / 200) / outerRadius
+        let rise: (Float) -> Float = { cupped ? 0.18 * $0 * $0 / outerRadius : 0 }
+
+        // The yarn starts with the magic ring, then continues into the first round.
+        let foundationCount = max(12, stitchCounts[0])
+        let foundationRadius: Float = 0.30
+        let foundation = (0...foundationCount).map { index -> Point in
+            let angle = Float(index) / Float(foundationCount) * 2 * .pi - 0.22
+            let endLift = max(0, 1 - Float(foundationCount - index) / 3)
+            let height = 0.49 + diameter * endLift
+            return [foundationRadius * cos(angle), height, foundationRadius * sin(angle)]
+        }
+        let foundationSamples = strand.append(foundation)
+        let foundationCrowns = foundation.dropLast().enumerated().map { index, point in
+            let outward = simd_normalize(Point(point.x, 0, point.z))
+            let tangent = simd_cross(outward, up)
+            return Crown(centre: point, outward: outward, tangent: tangent, sample: foundationSamples[index])
+        }
+        var parents: [Crown] = []
+
+        for (index, count) in stitchCounts.enumerated() {
+            guard !Task.isCancelled else { return nil }
+            let round = index + 1
+            let start = index == 0 ? 0 : strand.points.count - 1
+            let radius = Float(index) + 0.52
+            let pitch = 2 * Float.pi * radius / Float(count)
+            let width = min(0.76, pitch * 0.48)
+            let operations = CoasterPattern.stitchOperations(round: round, count: count, previous: parents.count)
+            var child = 0
+            var parent = 0
+            var crowns: [Crown] = []
+            var shoulders: [(leading: Int, trailing: Int)] = []
+
+            for operation in operations {
+                for sibling in 0..<operation.children {
+                    let angle = Float(child) * 2 * .pi / Float(count)
+                    let outward: Point = [cos(angle), 0, sin(angle)]
+                    let tangent = simd_cross(outward, up)
+                    func local(_ radial: Float, _ height: Float, _ across: Float) -> Point {
+                        let r = radius + radial
+                        return outward * r + up * (height + rise(r)) + tangent * across
+                    }
+
+                    var knots = [local(-0.04, 0.55, -width)]
+                    if child == 0 {
+                        // Turning chain lifts the working yarn from the previous round's join.
+                        knots.insert(local(-0.20, 0.74, -width * 0.9), at: 0)
+                    }
+                    var contacts: [(knot: Int, parentSample: Int)] = []
+                    let occupied = index == 0
+                        ? [foundationCrowns[child * foundationCount / count]]
+                        : Array(parents[parent..<(parent + operation.parents)])
+
+                    for crown in occupied {
+                        // Siblings enter the same stitch on opposite sides of its crown.
+                        let separation: Float = operation == .increase ? (sibling == 0 ? -0.15 : 0.15) : 0
+                        let centre = crown.centre + crown.tangent * separation
+                        let reach: Float = index == 0 ? 0.22 : 0.36
+                        knots.append(centre + crown.outward * reach + up * 0.33)
+                        knots.append(centre - crown.outward * reach + up * 0.31)
+                        knots.append(centre - crown.outward * reach + up * 0.03)
+                        contacts.append((knots.count - 1, crown.sample))
+                        let under: Float = index == 0 ? 0.19 : max(yarnRadius, centre.y - 0.33)
+                        knots.append(crown.outward * 0.02 + Point(centre.x, under, centre.z))
+                        contacts.append((knots.count - 1, crown.sample))
+                    }
+
+                    // Put both shoulders on the outer rail so the visible crown spans the stitch.
+                    let leading = knots.count
+                    knots.append(local(0.22, 0.48, -width * 0.72))
+                    let crownIndex = knots.count
+                    let crownCentre = local(0.28, 0.51, 0)
+                    knots.append(crownCentre)
+                    let trailing = knots.count
+                    knots.append(local(0.22, 0.48, width * 0.72))
+                    knots.append(local(0.03, 0.41, width))
+                    let controls = strand.append(knots)
+                    shoulders.append((controls[leading], controls[trailing]))
+                    for contact in contacts {
+                        strand.attachments.append(Link(a: controls[contact.knot], b: contact.parentSample))
+                    }
+                    crowns.append(Crown(centre: crownCentre, outward: outward, tangent: tangent,
+                                        sample: controls[crownIndex]))
+                    child += 1
+                }
+                parent += operation.parents
+            }
+
+            guard let first = crowns.first, let last = crowns.last else { return nil }
+            for stitch in shoulders.indices {
+                let next = (stitch + 1) % shoulders.count
+                strand.crownNeighbors.append(Link(a: shoulders[stitch].trailing, b: shoulders[next].leading))
+            }
+            // Close the joined round at the first stitch and carry the working loop onward.
+            let join = strand.append([
+                last.centre + last.tangent * width * 0.90 + up * 0.10,
+                first.centre - first.tangent * width * 0.50 + up * 0.36,
+                first.centre + first.outward * 0.30 + up * 0.16,
+                first.centre + first.outward * 0.15 - up * 0.20,
+            ])
+            strand.attachments.append(Link(a: join[2], b: first.sample))
+            strand.roundRanges.append(start...(strand.points.count - 1))
+            parents = crowns
+        }
+
+        guard let relaxed = relax(strand) else { return nil }
+        let rings = makeRings(relaxed, scale: bandInMetres)
+        return strand.roundRanges.enumerated().map { index, range in
+            YarnRoundMesh(rings: Array(rings[range]), radius: yarnRadius * bandInMetres,
+                          startsStrand: index == 0, endsStrand: index == strand.roundRanges.count - 1)
+        }
+    }
+
+    static func relax(_ strand: Strand, floorHeight: Float? = yarnRadius,
+                      contactRadius: Float = yarnRadius) -> [Point]? {
+        let diameter = 2 * contactRadius
+        let rest = strand.points
+        var points = rest
+        let lastSegment = points.count - 2
+        let lengths = (0...lastSegment).map { simd_distance(rest[$0], rest[$0 + 1]) }
+        let bends = (0..<lastSegment).map { simd_distance(rest[$0], rest[$0 + 2]) }
+        var arc: [Float] = [0]
+        for length in lengths { arc.append(arc[arc.count - 1] + length) }
+
+        for _ in 0..<12 {
+            guard !Task.isCancelled else { return nil }
+            for i in points.indices { points[i] += (rest[i] - points[i]) * 0.09 }
+            for i in 0...lastSegment {
+                project(i, i + 1, length: lengths[i], stiffness: 0.86, points: &points)
+            }
+            for i in 0..<lastSegment {
+                project(i, i + 2, length: bends[i], stiffness: 0.20, points: &points)
+            }
+            for link in strand.attachments {
+                let target = max(diameter * 1.02, min(diameter * 1.2, simd_distance(rest[link.a], rest[link.b])))
+                project(link.a, link.b, length: target, stiffness: 0.25, points: &points)
+            }
+            for link in strand.crownNeighbors {
+                // Snug adjacent crowns without forcing a wide or sparse round to collapse.
+                let restGap = simd_distance(rest[link.a], rest[link.b])
+                let target = max(diameter * 1.05, restGap * 0.68)
+                if simd_distance_squared(points[link.a], points[link.b]) > target * target {
+                    project(link.a, link.b, length: target, stiffness: 0.38, points: &points)
+                }
+            }
+            if !resolveContacts(points: &points, rest: rest, arc: arc, radius: contactRadius) { return nil }
+            if let floorHeight { for i in points.indices { points[i].y = max(points[i].y, floorHeight) } }
+        }
+        return points
+    }
+
+    private static func project(_ a: Int, _ b: Int, length: Float, stiffness: Float, points: inout [Point]) {
+        let delta = points[b] - points[a]
+        let distance = simd_length(delta)
+        guard distance > 1e-5 else { return }
+        let correction = delta * ((distance - length) / distance * stiffness * 0.5)
+        points[a] += correction
+        points[b] -= correction
+    }
+
+    private static func resolveContacts(points: inout [Point], rest: [Point], arc: [Float], radius: Float) -> Bool {
+        let diameter = 2 * radius
+        let cellSize: Float = 0.65
+        let count = points.count - 1
+        func bounds(_ a: Point, _ b: Point) -> (low: Cell, high: Cell) {
+            let low = simd_min(a, b) - Point(repeating: radius)
+            let high = simd_max(a, b) + Point(repeating: radius)
+            return (Cell(x: Int(floor(low.x / cellSize)), z: Int(floor(low.z / cellSize))),
+                    Cell(x: Int(floor(high.x / cellSize)), z: Int(floor(high.z / cellSize))))
+        }
+        let boxes = (0..<count).map { bounds(points[$0], points[$0 + 1]) }
+        var cells: [Cell: [Int]] = [:]
+        for (i, box) in boxes.enumerated() {
+            for x in box.low.x...box.high.x {
+                for z in box.low.z...box.high.z {
+                    cells[Cell(x: x, z: z), default: []].append(i)
+                }
+            }
+        }
+
+        for (i, box) in boxes.enumerated() {
+            if i.isMultiple(of: 1024), Task.isCancelled { return false }
+            for x in box.low.x...box.high.x {
+                for z in box.low.z...box.high.z {
+                    guard let neighbors = cells[Cell(x: x, z: z)] else { continue }
+                    for j in neighbors where j > i + 1 {
+                        // Process each pair once, in the first cell common to both segment bounds.
+                        guard x == max(box.low.x, boxes[j].low.x),
+                              z == max(box.low.z, boxes[j].low.z),
+                              arc[j] - arc[i + 1] > diameter * 1.45 else { continue }
+                        separate(i, j, points: &points, rest: rest, diameter: diameter)
+                    }
+                }
+            }
+        }
+        return true
+    }
+
+    private static func separate(_ i: Int, _ j: Int, points: inout [Point], rest: [Point], diameter: Float) {
+        let a = points[i]
+        let b = points[j]
+        let edgeA = points[i + 1] - a
+        let edgeB = points[j + 1] - b
+        let offset = a - b
+        let aa = max(simd_dot(edgeA, edgeA), 1e-8)
+        let bb = max(simd_dot(edgeB, edgeB), 1e-8)
+        let ab = simd_dot(edgeA, edgeB)
+        let ad = simd_dot(edgeA, offset)
+        let bd = simd_dot(edgeB, offset)
+        let determinant = aa * bb - ab * ab
+        let clamp: (Float) -> Float = { min(1, max(0, $0)) }
+        var s: Float = determinant > 1e-8 ? clamp((ab * bd - ad * bb) / determinant) : 0
+        var t = (ab * s + bd) / bb
+        if t < 0 || t > 1 {
+            t = clamp(t)
+            s = clamp((ab * t - ad) / aa)
+        }
+        let delta = (a + edgeA * s) - (b + edgeB * t)
+        let distanceSquared = simd_length_squared(delta)
+        guard distanceSquared < diameter * diameter else { return }
+        let distance = sqrt(distanceSquared)
+        let restOffset = simd_mix(rest[i], rest[i + 1], Point(repeating: s))
+                       - simd_mix(rest[j], rest[j + 1], Point(repeating: t))
+        let preferred = simd_length_squared(restOffset) > 1e-8 ? simd_normalize(restOffset) : up
+        let direction = distance > 1e-5 ? delta / distance : preferred
+        let u = 1 - s
+        let v = 1 - t
+        let weights = u * u + s * s + v * v + t * t
+        let correction = direction * ((diameter - distance) * 0.72 / weights)
+        points[i] += correction * u
+        points[i + 1] += correction * s
+        points[j] -= correction * v
+        points[j + 1] -= correction * t
+    }
+
+    static func makeRings(_ points: [Point], scale: Float) -> [YarnRoundMesh.Ring] {
+        var normal: Point = [1, 0, 0]
+        var previousTangent: Point?
+        var length: Float = 0
+        return points.indices.map { i in
+            let before = points[max(0, i - 1)]
+            let after = points[min(points.count - 1, i + 1)]
+            let delta = after - before
+            let tangent = simd_length_squared(delta) > 1e-8 ? simd_normalize(delta)
+                : (previousTangent ?? Point(0, 0, 1))
+            if let previousTangent {
+                let axis = simd_cross(previousTangent, tangent)
+                let sine = simd_length(axis)
+                if sine > 1e-5 {
+                    let angle = atan2(sine, simd_dot(previousTangent, tangent))
+                    normal = simd_quatf(angle: angle, axis: axis / sine).act(normal)
+                }
+                length += simd_distance(before, points[i])
+            }
+            previousTangent = tangent
+            let transverse = normal - tangent * simd_dot(tangent, normal)
+            let fallback = abs(tangent.y) < 0.9 ? up : Point(1, 0, 0)
+            normal = simd_length_squared(transverse) > 1e-8 ? simd_normalize(transverse)
+                : simd_normalize(simd_cross(fallback, tangent))
+            return YarnRoundMesh.Ring(centre: points[i] * scale, normal: normal,
+                                      binormal: simd_cross(tangent, normal), textureDistance: length / 2.5)
         }
     }
 }
@@ -2873,4 +3423,72 @@ struct MeasurePhoto: View {
     private func distance(_ a: CGPoint, _ b: CGPoint) -> Double {
         hypot(a.x - b.x, a.y - b.y)
     }
+}
+
+@MainActor
+func patternEntity(_ surfaces: [CrochetProgram.Surface], finish: PreviewYarnFinish) throws -> Entity {
+    let materials = YarnMaterials()
+    let root = Entity()
+    for surface in surfaces {
+        let rgb = surface.color
+        let color = UIColor(red: CGFloat((rgb >> 16) & 255)/255, green: CGFloat((rgb >> 8) & 255)/255,
+                            blue: CGFloat(rgb & 255)/255, alpha: 1)
+        let mesh = try CoasterAR.Coordinator.roundMesh(surface.name, strand: surface.strand)
+        let child = ModelEntity(mesh: mesh, materials: [materials.material(color, finish: finish)])
+        child.name = surface.name
+        root.addChild(child)
+    }
+    return root
+}
+
+@MainActor
+private final class YarnMaterials {
+    private lazy var plyTexture = Self.makeYarnTexture(normalMap: true)
+    private lazy var fleckTexture = Self.makeYarnTexture(normalMap: false)
+    func material(_ color: UIColor, finish: PreviewYarnFinish) -> PhysicallyBasedMaterial {
+        var material = PhysicallyBasedMaterial()
+        material.baseColor = .init(tint: color)
+        material.roughness = .init(floatLiteral: finish.roughness)
+        if let plyTexture {
+            material.normal = .init(texture: .init(plyTexture))
+        }
+        if finish == .tweed, let fleckTexture {
+            material.baseColor = .init(tint: color, texture: .init(fleckTexture))
+        }
+        return material
+    }
+
+    private static func makeYarnTexture(normalMap: Bool) -> TextureResource? {
+        let size = 128
+        var pixels = [UInt8]()
+        pixels.reserveCapacity(size * size * 4)
+        for y in 0..<size {
+            for x in 0..<size {
+                if normalMap {
+                    // Integer frequencies make the ply pattern meet across both UV seams.
+                    let phase = 2 * Float.pi * Float(3 * x + 3 * y) / Float(size)
+                    let slope = sin(phase) * 0.16
+                    let normal = simd_normalize(SIMD3<Float>(slope, slope * 0.375, 1))
+                    for component in [normal.x, normal.y, normal.z] {
+                        pixels.append(UInt8((component * 0.5 + 0.5) * 255))
+                    }
+                } else {
+                    let cell = (x / 5 + 37 * (y / 3)) &* 1_103_515_245 &+ 12_345
+                    let fleck = (cell >> 16) & 31
+                    let tone: UInt8 = fleck < 3 ? 206 : 255
+                    pixels.append(contentsOf: [tone, tone, tone])
+                }
+                pixels.append(255)
+            }
+        }
+        guard let provider = CGDataProvider(data: Data(pixels) as CFData),
+              let image = CGImage(width: size, height: size, bitsPerComponent: 8,
+                                  bitsPerPixel: 32, bytesPerRow: size * 4,
+                                  space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue),
+                                  provider: provider, decode: nil, shouldInterpolate: true,
+                                  intent: .defaultIntent) else { return nil }
+        return try? TextureResource(image: image, options: .init(semantic: normalMap ? .normal : .color))
+    }
+
 }
